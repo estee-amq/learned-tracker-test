@@ -506,13 +506,25 @@ function buildSession(list) {
   // One new song per anime per day, so one answer doesn't give away the next. Songs from an anime already
   // seen today only fill the places that no other anime can.
   const animeKey = x => x.annId ?? "song:" + x.amqSongId;
-  const taken = new Set(tracked.filter(x => srs[x.amqSongId]?.f === t || srs[x.amqSongId]?.d <= t).map(animeKey));
+  const usedToday = new Set(tracked.filter(x => srs[x.amqSongId]?.f === t).map(animeKey));
+  const reviewing = new Set(due.map(animeKey));
+  const taken = new Set([...usedToday, ...reviewing]);
   const fresh = [], spare = [];
+  const take = (x, key) => { taken.add(key); usedToday.add(key); fresh.push(x); };
+  // A few places (3 of 25) go to anime that have a review today: big anime nearly always have one, and would never get new songs
+  const reserved = Math.min(room, Math.ceil(perDay / 10));
+  for (const x of unseen) {
+    if (fresh.length >= reserved) break;
+    const key = animeKey(x);
+    if (reviewing.has(key) && !usedToday.has(key)) take(x, key);
+  }
+  const picked = new Set(fresh);
   for (const x of unseen) {
     if (fresh.length >= room) break;
+    if (picked.has(x)) continue;
     const key = animeKey(x);
     if (taken.has(key)) spare.push(x);
-    else { taken.add(key); fresh.push(x); }
+    else take(x, key);
   }
   fresh.push(...spare.slice(0, room - fresh.length));
   document.getElementById("sessionInfo").textContent =
