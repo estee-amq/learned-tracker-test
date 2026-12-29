@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <title>AMQ Learned Tracker</title>
@@ -7,17 +8,28 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/style.css">
 </head>
+
 <body class="dark">
   <header class="appbar">
     <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--accent)"/><g fill="var(--accent-ink)"><rect x="7" y="13" width="3.4" height="9" rx="1.7"/><rect x="12.6" y="8" width="3.4" height="19" rx="1.7"/><rect x="18.2" y="11" width="3.4" height="13" rx="1.7"/><rect x="23.8" y="15" width="3.4" height="6" rx="1.7"/></g></svg>
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="var(--accent)" />
+        <g fill="var(--accent-ink)">
+          <rect x="7" y="13" width="3.4" height="9" rx="1.7" />
+          <rect x="12.6" y="8" width="3.4" height="19" rx="1.7" />
+          <rect x="18.2" y="11" width="3.4" height="13" rx="1.7" />
+          <rect x="23.8" y="15" width="3.4" height="6" rx="1.7" />
+        </g>
+      </svg>
       <h1>AMQ Learned Tracker</h1>
     </div>
     <div class="appbar-actions">
       <details class="shortcuts">
-        <summary><span class="mini" style="display:inline-block;padding:0.4rem 0.8rem;font-size:0.82rem;font-weight:700;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);cursor:pointer">Shortcuts</span></summary>
+        <summary><span class="mini"
+            style="display:inline-block;padding:0.4rem 0.8rem;font-size:0.82rem;font-weight:700;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);cursor:pointer">Shortcuts (?)</span>
+        </summary>
         <div class="shortcuts-panel">
           <kbd>Space</kbd><span>Reveal or hide the song</span>
           <kbd>P</kbd><span>Play or pause</span>
@@ -25,9 +37,13 @@
           <kbd>K</kbd><span>Unmark</span>
           <kbd>←</kbd><span>Previous song</span>
           <kbd>→</kbd><span>Next song</span>
-          <kbd>Shift</kbd><span>+ Enter: skip (reveals first in guess mode)</span>
+          <kbd>Shift + Enter</kbd><span>Skip (reveals first in guess mode)</span>
           <kbd>Tab</kbd><span>Focus the answer box</span>
-          <kbd>Esc</kbd><span>Leave the answer box</span>
+          <kbd>Esc</kbd><span>Leave the answer box / close suggestions</span>
+          <kbd>1 / 2 / 3 / 4</kbd><span>Rate confidence or skip the rating after a correct answer</span>
+          <kbd>F</kbd><span>Focus the answer box</span>
+          <kbd>S</kbd><span>Focus library search</span>
+          <kbd>?</kbd><span>Show keyboard shortcuts</span>
         </div>
       </details>
       <button id="themeToggle">Light / dark</button>
@@ -60,7 +76,8 @@
               <button type="button" data-act="forget" class="hidden">Remove folder</button>
               <div class="small" data-info></div>
             </div>
-            <div class="small" id="dbInfo" style="margin-top:0.4rem">Not loaded. Optional: adds every title to the answer suggestions and accepted answers. The playlist only uses the files above.</div>
+            <div class="small" id="dbInfo" style="margin-top:0.4rem">Not loaded. Optional: adds every title to the
+              answer suggestions and accepted answers. The playlist only uses the files above.</div>
             <button id="dbClear" class="hidden mini" style="margin-top:0.4rem">Clear database</button>
           </div>
         </div>
@@ -83,10 +100,13 @@
             <label title="Play the songs in random order"><input type="checkbox" id="shuffleToggle" /> Shuffle</label>
             <label><input type="checkbox" id="autoNextToggle" checked /> Next song on correct answer</label>
             <label><input type="checkbox" id="autoSkipWrongToggle" /> Skip song on wrong answer</label>
-            <label>Reveal time before next song (seconds) <input type="number" id="revealSeconds" min="0.5" max="5" step="0.5" value="2.5" /></label>
-            <label title="Enter picks the highlighted suggestion, or the first one, and submits it"><input type="checkbox" id="autoPickToggle" /> Enter submits the first suggestion</label>
+            <label>Reveal time before next song (seconds) <input type="number" id="revealSeconds" min="0.5" max="5"
+                step="0.5" value="2.5" /></label>
+            <label title="Enter picks the highlighted suggestion, or the first one, and submits it"><input
+                type="checkbox" id="autoPickToggle" /> Enter submits the first suggestion</label>
             <label><input type="checkbox" id="autoFocusToggle" /> Focus answer box on song change</label>
-            <label title="Search and suggestions only: words in any order"><input type="checkbox" id="fuzzyToggle" /> Fuzzy matching</label>
+            <label title="Search and suggestions only: words in any order"><input type="checkbox" id="fuzzyToggle" />
+              Fuzzy matching</label>
             <label><input type="checkbox" id="hideTabToggle" checked /> Hide song in tab title while hidden</label>
             <label><input type="checkbox" id="ignoreMissingToggle" checked /> Ignore missing media</label>
           </div>
@@ -101,7 +121,7 @@
             </select>
             <div class="small" id="sessionInfo" style="margin-top:0.4rem"></div>
           </div>
-          <div class="small">Only Study today records stats and review dates. In other modes, a right answer just marks the song as learned. Songs sharing the same amqSongId appear only once and are learned together.</div>
+          <div class="small">Only Study today records stats and official review history. In other modes, correct answers and manual learned marks create provisional progress; the first Study today review validates it. Songs sharing the same amqSongId appear only once and are learned together.</div>
         </div>
       </details>
 
@@ -152,7 +172,6 @@
             </select>
           </div>
           <div class="field switches">
-            <label><input type="checkbox" id="autoplayToggle" /> Autoplay</label>
             <label><input type="checkbox" id="loopToggle" /> Loop audio</label>
             <label><input type="checkbox" id="randomSampleToggle" /> Random sample</label>
           </div>
@@ -206,12 +225,22 @@
             <span class="field-label">Season range (anime vintage)</span>
             <div class="row" style="margin-bottom:0.4rem">
               <span style="width:2.4rem">From</span>
-              <select id="seasonMinS"><option value="0">Winter</option><option value="1">Spring</option><option value="2">Summer</option><option value="3">Fall</option></select>
+              <select id="seasonMinS">
+                <option value="0">Winter</option>
+                <option value="1">Spring</option>
+                <option value="2">Summer</option>
+                <option value="3">Fall</option>
+              </select>
               <input type="number" id="seasonMinY" step="1" />
             </div>
             <div class="row">
               <span style="width:2.4rem">To</span>
-              <select id="seasonMaxS"><option value="0">Winter</option><option value="1">Spring</option><option value="2">Summer</option><option value="3">Fall</option></select>
+              <select id="seasonMaxS">
+                <option value="0">Winter</option>
+                <option value="1">Spring</option>
+                <option value="2">Summer</option>
+                <option value="3">Fall</option>
+              </select>
               <input type="number" id="seasonMaxY" step="1" />
               <button id="seasonReset" class="mini">Reset</button>
             </div>
@@ -234,7 +263,10 @@
             <div class="facet-head">
               <span class="field-label">Genres</span>
               <span class="row">
-                <select id="genreMode" title="How included genres must match"><option value="all">match all</option><option value="any">match any</option></select>
+                <select id="genreMode" title="How included genres must match">
+                  <option value="all">match all</option>
+                  <option value="any">match any</option>
+                </select>
                 <button id="genreReset" class="mini" disabled>Reset</button>
               </span>
             </div>
@@ -247,7 +279,10 @@
             <div class="facet-head">
               <span class="field-label">Tags</span>
               <span class="row">
-                <select id="tagMode" title="How included tags must match"><option value="all">match all</option><option value="any">match any</option></select>
+                <select id="tagMode" title="How included tags must match">
+                  <option value="all">match all</option>
+                  <option value="any">match any</option>
+                </select>
                 <button id="tagReset" class="mini" disabled>Reset</button>
               </span>
             </div>
@@ -283,7 +318,8 @@
               <button id="undoRemove" disabled>Undo remove</button>
               <button id="downloadCurrent">Download current JSON</button>
             </div>
-            <div class="small" id="removedInfo" style="margin-top:0.4rem">Use ✕ in the playlist to remove a song. Removals are not saved unless you download the JSON.</div>
+            <div class="small" id="removedInfo" style="margin-top:0.4rem">Use ✕ in the playlist to remove a song.
+              Removals are not saved unless you download the JSON.</div>
           </div>
         </div>
       </details>
@@ -303,6 +339,23 @@
           <button id="guessBtn" class="hidden">Reveal / Hide (Space)</button>
         </div>
       </div>
+
+      <section class="study-dashboard" id="studyDashboard" aria-label="Today's study progress">
+        <div class="study-stat"><strong id="todayReviewed">0</strong><span>Reviewed today</span></div>
+        <div class="study-stat"><strong id="todayCorrect">0</strong><span>Correct on first try</span></div>
+        <div class="study-stat"><strong id="todayAccuracy">—</strong><span>First-attempt accuracy</span></div>
+        <div class="study-stat"><strong id="todayNew">0</strong><span>New songs added</span></div>
+        <div class="study-progress" aria-label="First try accuracy"><span id="todayProgress"></span></div>
+        <div class="small" id="todaySummary" style="grid-column:1/-1">Load a song library to begin your study session.</div>
+        <details class="study-insights">
+          <summary>Study insights</summary>
+          <div class="study-extras">
+            <section class="study-extra" aria-label="Review forecast"><h3>Review forecast</h3><div class="study-extra-list" id="reviewForecast"><p>Load a song library to see upcoming reviews.</p></div></section>
+            <section class="study-extra" aria-label="Songs to revisit"><h3>Needs more practice</h3><div class="study-extra-list" id="weakSongs"><p>Keep reviewing to identify tricky songs.</p></div></section>
+          </div>
+        </details>
+        <div class="session-finish hidden" id="sessionFinish" aria-live="polite"><strong>Study session complete</strong><div class="small" id="sessionFinishText"></div><button type="button" id="dismissSessionFinish" style="margin-top:.55rem">Dismiss</button></div>
+      </section>
 
       <div class="player" id="card">
         <div class="media-wrapper" id="mediaWrapper">
@@ -327,7 +380,8 @@
             <div class="meta-row"><span class="label">Song type</span> <span id="songType"></span></div>
             <div class="meta-row"><span class="label">Song category</span> <span id="songCategoryInfo"></span></div>
             <div class="meta-row"><span class="label">Type</span> <span id="animeTypeInfo"></span></div>
-            <div class="meta-row hidden" id="genresRow"><span class="label">Genres</span> <span id="genresInfo"></span></div>
+            <div class="meta-row hidden" id="genresRow"><span class="label">Genres</span> <span id="genresInfo"></span>
+            </div>
             <div class="meta-row hidden" id="tagsRow"><span class="label">Tags</span> <span id="tagsInfo"></span></div>
           </div>
           <div class="status-row">
@@ -342,13 +396,24 @@
         <label class="field-label" for="answerInput">Your answer</label>
         <div class="answer-wrap" id="answerWrap">
           <div class="answer-bar">
-            <input type="text" id="answerInput" placeholder="Type an anime title, English or romaji…" autocomplete="off" />
+            <input type="text" id="answerInput" placeholder="Type an anime title, English or romaji…"
+              autocomplete="off" />
             <button id="answerSubmit" class="primary">Submit</button>
             <button type="button" id="skipBtn" title="Skip (Shift+Enter)">Skip</button>
           </div>
           <div class="dropdown hidden" id="answerDropdown"></div>
         </div>
-        <div class="answer-feedback small" id="answerFeedback"></div>
+        <div class="answer-feedback small" id="answerFeedback" aria-live="polite"></div>
+        <div class="confidence-panel hidden" id="confidencePanel" role="group" aria-label="How confident were you?">
+          <strong>How confident were you?</strong>
+          <div class="confidence-actions">
+            <button type="button" data-confidence="easy" class="primary">Easy <small>Instant recall · 1</small></button>
+            <button type="button" data-confidence="hard">Hard <small>Needed a moment · 2</small></button>
+            <button type="button" data-confidence="guess">Lucky guess <small>Not really sure · 3</small></button>
+            <button type="button" id="skipConfidenceBtn">Skip rating <small>Continue without rating · 4</small></button>
+          </div>
+          <div class="confidence-hint">Your confidence adjusts the next review interval. Choose with 1, 2, or 3, or skip with 4.</div>
+        </div>
         <textarea id="songNote" class="hidden" rows="2" maxlength="100" placeholder="Leave a note"></textarea>
       </div>
 
@@ -360,7 +425,8 @@
         </div>
         <div class="tabs hidden" id="playlistTabs"></div>
         <div class="search-wrap" id="searchWrap">
-          <input type="text" id="searchInput" placeholder="Search anime, song, artist, composer, arranger…" autocomplete="off" />
+          <input type="text" id="searchInput" placeholder="Search anime, song, artist, composer, arranger…"
+            autocomplete="off" />
           <div class="dropdown hidden" id="searchDropdown"></div>
         </div>
         <div id="searchChip" class="hidden"></div>
@@ -373,19 +439,30 @@
           <button id="pgNext" title="Next page">›</button>
           <button id="pgLast" title="Last page">»</button>
           <span class="spacer"></span>
-          <label title="Guess mode hides every title in the list by default"><input type="checkbox" id="plTitlesToggle" /> Show titles in guess mode</label>
+          <label title="Guess mode hides every title in the list by default"><input type="checkbox"
+              id="plTitlesToggle" /> Show titles in guess mode</label>
           <label for="pageSizeSelect">Per page</label>
           <select id="pageSizeSelect">
-            <option>50</option><option selected>100</option><option>150</option><option>200</option>
-            <option>250</option><option>300</option><option>400</option><option>500</option>
-            <option>600</option><option>700</option><option>800</option><option>900</option><option>1000</option>
+            <option>50</option>
+            <option selected>100</option>
+            <option>150</option>
+            <option>200</option>
+            <option>250</option>
+            <option>300</option>
+            <option>400</option>
+            <option>500</option>
+            <option>600</option>
+            <option>700</option>
+            <option>800</option>
+            <option>900</option>
+            <option>1000</option>
           </select>
         </div>
         <div class="playlist" id="playlist"></div>
       </div>
     </div>
   </main>
-
   <script src="./scripts/script.js"></script>
 </body>
+
 </html>

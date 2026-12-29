@@ -9,7 +9,6 @@ let guessHidden = false;
 let sampleTimer = null;
 let randomSampleEnabled = false;
 let loopAudio = false;
-let autoplay = false;
 let ignoreMissing = true;
 let learnedSet = new Set();
 let searchFilter = null; // { cat, val, label } chosen from the dropdown
@@ -47,6 +46,8 @@ let songSource = new Map(); // song object -> index in sources
 let activeTab = -1;         // -1 = every loaded file combined
 let resolvedThisPlay = false; // only the first result of a song play counts in the stats
 let playStamped = false;      // "last played" is stamped once per song play
+let sessionReviewedIds = new Set();
+let sessionStartedAt = Date.now();
 
 const fileInput = document.getElementById("fileInput");
 const serverSelect = document.getElementById("serverSelect");
@@ -54,7 +55,6 @@ const qualitySelect = document.getElementById("qualitySelect");
 const titlePref = document.getElementById("titlePref");
 const videoSizeSelect = document.getElementById("videoSizeSelect");
 const suggestionSizeSelect = document.getElementById("suggestionSizeSelect");
-const autoplayToggle = document.getElementById("autoplayToggle");
 const loopToggle = document.getElementById("loopToggle");
 const randomSampleToggle = document.getElementById("randomSampleToggle");
 const sampleDurationInput = document.getElementById("sampleDuration");
@@ -160,17 +160,22 @@ const tagReset = document.getElementById("tagReset");
 const newPerDayInput = document.getElementById("newPerDay");
 const newOrderSelect = document.getElementById("newOrder");
 const statsLine = document.getElementById("statsLine");
+const confidencePanel = document.getElementById("confidencePanel");
+const studyDashboard = document.getElementById("studyDashboard");
+let pendingConfidenceSong = null;
+let confidenceTimer = null;
+let confidenceDeadline = 0;
+let confidenceRemaining = 0;
 
 // --- UTIL ---
 function saveSettings() {
-  try { localStorage.setItem("amqNewPerDay", newPerDayInput.value); } catch (e) {}
+  try { localStorage.setItem("amqNewPerDay", newPerDayInput.value); } catch (e) { }
   const settings = {
     server: serverSelect.value,
     quality: qualitySelect.value,
     titlePref: titlePref.value,
     videoSize: videoSizeSelect.value,
     suggestionSize: suggestionSizeSelect.value,
-    autoplay: autoplayToggle.checked,
     loopAudio: loopToggle.checked,
     randomSample: randomSampleToggle.checked,
     sampleDuration: Number(sampleDurationInput.value) || 20,
@@ -217,7 +222,6 @@ function loadSettings() {
     if (!videoSizeSelect.value) videoSizeSelect.value = "40vh";
     if (s.suggestionSize) suggestionSizeSelect.value = s.suggestionSize;
     if (!suggestionSizeSelect.value) suggestionSizeSelect.value = "m";
-    autoplayToggle.checked = !!s.autoplay;
     loopToggle.checked = !!s.loopAudio;
     randomSampleToggle.checked = !!s.randomSample;
     if (typeof s.sampleDuration === "number") sampleDurationInput.value = s.sampleDuration;
@@ -252,7 +256,7 @@ function loadSettings() {
       document.body.classList.remove("dark");
       document.body.classList.add("light");
     }
-  } catch (e) {}
+  } catch (e) { }
 }
 
 function saveVolumeState() {
@@ -274,7 +278,7 @@ function loadVolumeState() {
     if (typeof v.videoMuted === "boolean") videoPlayer.muted = v.videoMuted;
     if (typeof v.audioVolume === "number") audioPlayer.volume = v.audioVolume;
     if (typeof v.audioMuted === "boolean") audioPlayer.muted = v.audioMuted;
-  } catch (e) {}
+  } catch (e) { }
 }
 
 
@@ -291,7 +295,9 @@ const UNMATCHED_NOTE = "This song is not matched to the main database yet, so it
 
 function badgeText(song) {
   if (!isTrackable(song)) return "Not matched";
-  return learnedSet.has(song.amqSongId) ? "Learned" : "To learn";
+  if (learnedSet.has(song.amqSongId)) return "Learned";
+  const e = srs[song.amqSongId];
+  return e && (e.d != null || (e.c + e.w) > 0) ? "Learning" : "New";
 }
 
 // annSongId -> amqSongId, from the main database and from any regular song file that has both ids
@@ -353,7 +359,7 @@ function syncStudyToggles() {
   }
 }
 function syncLearned() { learnedSet = new Set(Object.keys(srs).filter(k => srs[k].L).map(k => isNaN(k) ? k : Number(k))); }
-function saveSrs() { try { localStorage.setItem(LS_KEY_SRS, JSON.stringify(srs)); } catch (e) {} syncLearned(); }
+function saveSrs() { try { localStorage.setItem(LS_KEY_SRS, JSON.stringify(srs)); } catch (e) { } syncLearned(); }
 // Days until the next review: the step's gap, shorter or longer depending on the guess rate
 // r = the last answers, oldest first ("1" right, "0" wrong), so early mistakes stop counting against a song
 const RECENT = 5;
@@ -375,11 +381,11 @@ const LS_KEY_HEARD = "amqPlayerHeard";
 let heard = {}, prevHeard;
 try {
   heard = JSON.parse(localStorage.getItem(LS_KEY_HEARD)) || {};
-} catch (e) {}
+} catch (e) { }
 // Exact time each song was last played, for the "last seen" text
 const LS_KEY_SEEN = "amqPlayerSeenAt";
 let seenAt = {}, prevSeen, stampedId;
-try { seenAt = JSON.parse(localStorage.getItem(LS_KEY_SEEN)) || {}; } catch (e) {}
+try { seenAt = JSON.parse(localStorage.getItem(LS_KEY_SEEN)) || {}; } catch (e) { }
 function stampPlayed() {
   const song = getCurrentSong();
   if (playStamped || !song) return;
@@ -392,25 +398,56 @@ function stampPlayed() {
   try {
     localStorage.setItem(LS_KEY_HEARD, JSON.stringify(heard));
     localStorage.setItem(LS_KEY_SEEN, JSON.stringify(seenAt));
-  } catch (e) {}
+  } catch (e) { }
 }
 function loadSrs() {
   try { srs = JSON.parse(localStorage.getItem(LS_KEY_SRS)) || {}; } catch (e) { srs = {}; }
   syncLearned();
 }
+// Correct guess and "Mark learned" in free mode: only a song with no schedule gets one (first review in 1 to 8 weeks,
+// so reviews don't pile up). An existing review date is never moved.
+function startFromFreeMode(id) {
+  if (srs[id]?.d != null) return;
+  setStep(id, 3);
+  srs[id].d = today() + 7 + Math.floor(Math.random() * 50);
+  srs[id].f = 0; // doesn't use up today's new songs
+}
+function freeMarkText(song, hadDate) {
+  const days = srs[song.amqSongId].d - today();
+  return "marked as learned" + (hadDate ? "" : ` · first review in ${days} days`);
+}
+function recordFreeCorrect(song) {
+  if (!song || resolvedThisPlay || !isTrackable(song)) return; // counts even after a wrong answer or a reveal
+  resolvedThisPlay = true;
+  const id = song.amqSongId;
+  startFromFreeMode(id);
+  // Free practice does not touch daily stats, first-attempt accuracy, confidence, or attempt history.
+  srs[id].L = 1;
+  // A schedule created only through free practice is provisional until the
+  // song has at least one Study today review.
+  if (srs[id].t == null) srs[id].p = 1;
+  else delete srs[id].p;
+  saveSrs();
+  refreshLearnedUI();
+}
+
 function recordResult(song, ok) {
   if (!song || resolvedThisPlay || !isTrackable(song)) return;
-  if (!studying()) { // free mode: a right answer marks it learned (not after a reveal), misses change nothing
-    if (ok && !(guessMode && !guessHidden) && !srs[song.amqSongId]?.L) markLearned();
+  if (!studying()) { // free mode: a correct answer only marks learned (and dates a new song); misses do nothing
+    if (ok) recordFreeCorrect(song);
     return;
   }
   if (!guessMode) return;
   resolvedThisPlay = true;
-  const id = song.amqSongId, e = srs[id]?.d != null ? srs[id] : undefined; // a mark alone is not a schedule
+  const id = song.amqSongId;
+  sessionReviewedIds.add(id);
+  const e = srs[id]?.d != null ? srs[id] : undefined; // a mark alone is not a schedule
   const last = playStamped ? prevHeard : heard[id];
   // Only the first answer of the day counts in the guess rate: replays after a miss just drive the schedule
+  srs[id] = srs[id] || { f: today(), L: 0, c: 0, w: 0 };
   const first = srs[id]?.t !== today();
   const weekGap = last != null && today() - last >= 7;
+  if (first) { srs[id].z = ok ? 1 : 0; srs[id].zDate = today(); }
   const prevR = srs[id]?.r || "";
   const r = first ? (prevR + (ok ? "1" : "0")).slice(-RECENT) : prevR;
   // x = the highest step reached before a miss, so relearning doesn't start over from the bottom
@@ -429,10 +466,18 @@ function recordResult(song, ok) {
     playlistDirty = true;
     updateSongCounter();
   } else {
+    const provisional = !!e?.p && e?.t == null;
     const retry = !!e?.s && e.b === 0; // right after a slip: check again in 3 days
     if (e?.s && e.b > 0 && e.d <= today()) delete e.s; // passed that check: slip forgiven
-    const rescheduled = !retry && (!e || e.d <= today());
-    if (retry) Object.assign(srs[id], { b: 2, d: today() + 3 });
+    const rescheduled = !retry && (!e || e.d <= today() || provisional);
+    if (provisional) {
+      // Validate a free-mode/manual learned mark on its first official success.
+      // Hard / skipped defaults to step 4; confidence can move it up or down.
+      setStep(id, 4);
+      delete srs[id].p;
+      srs[id].v = 1; // awaiting confidence rating for provisional validation
+    }
+    else if (retry) Object.assign(srs[id], { b: 2, d: today() + 3 });
     else if (!e) setStep(id, 4);                               // right on first sight: already known, check in about two weeks
     else if (e.d <= today()) { // only due songs move up
       // passing a delayed check after a miss: back to 3 steps under where it was (not on the same-day retry, step 0)
@@ -479,7 +524,59 @@ function updateLastSeen() {
   seenEl.textContent = seenExactShown && exact ? "last played " + exact : text;
   seenEl.title = exact;
 }
+function renderReviewForecast() {
+  const el = document.getElementById("reviewForecast"); if (!el) return;
+  const t = today(), unique = new Map();
+  allSongs.filter(isTrackable).forEach(song => { if (!unique.has(song.amqSongId)) unique.set(song.amqSongId, song); });
+  const entries = [...unique.keys()].map(id => srs[id]).filter(e => e && e.d != null);
+  const buckets = [["Due today", entries.filter(e => e.d <= t).length], ["Tomorrow", entries.filter(e => e.d === t + 1).length], ["In 2–7 days", entries.filter(e => e.d >= t + 2 && e.d <= t + 7).length]];
+  el.replaceChildren(...buckets.map(([label, count]) => { const row = document.createElement("div"); row.className = "study-extra-item"; const name = document.createElement("span"); name.textContent = label; const value = document.createElement("strong"); value.textContent = count; row.append(name, value); return row; }));
+}
+function renderWeakSongs() {
+  const el = document.getElementById("weakSongs"); if (!el) return;
+  const unique = new Map(); allSongs.filter(isTrackable).forEach(song => { if (!unique.has(song.amqSongId)) unique.set(song.amqSongId, song); });
+  const weak = [...unique.values()].map(song => { const history = srs[song.amqSongId]?.r || ""; if (history.length < 4) return null; const misses = [...history].filter(x => x === "0").length; return misses / history.length > .35 ? { song, misses, total: history.length, rate: misses / history.length } : null; }).filter(Boolean).sort((a, b) => b.rate - a.rate || b.misses - a.misses).slice(0, 5);
+  if (!weak.length) { const p = document.createElement("p"); p.textContent = "No recurring trouble spots yet. Songs with at least 4 attempts and a low success rate will appear here."; el.replaceChildren(p); return; }
+  el.replaceChildren(...weak.map(item => { const row = document.createElement("div"); row.className = "study-extra-item"; const name = document.createElement("span"); name.textContent = songTitle(item.song); name.title = name.textContent; const score = document.createElement("span"); score.textContent = `${item.misses}/${item.total} missed`; row.append(name, score); return row; }));
+}
+function showSessionSummary() {
+  if (!studying() || !sessionReviewedIds.size) return;
+  const ids = [...sessionReviewedIds], attempts = ids.filter(id => srs[id]?.zDate === today()), correct = attempts.filter(id => srs[id]?.z === 1).length;
+  const accuracy = attempts.length ? `${Number((correct / attempts.length * 100).toFixed(2))}%` : "—";
+  const needsWork = ids.filter(id => { const r = srs[id]?.r || ""; return r.length >= 4 && [...r].filter(x => x === "1").length / r.length < .65; }).length;
+  const elapsed = Math.max(1, Math.round((Date.now() - sessionStartedAt) / 60000));
+  document.getElementById("sessionFinishText").textContent = `${ids.length} songs reviewed · ${accuracy} first-attempt accuracy · ${needsWork} songs may need extra practice · ${elapsed} min`;
+  document.getElementById("sessionFinish").classList.remove("hidden");
+}
+document.getElementById("dismissSessionFinish").addEventListener("click", () => document.getElementById("sessionFinish").classList.add("hidden"));
+
+function renderStudyDashboard() {
+  const on = studying();
+  studyDashboard.classList.toggle("hidden", !on);
+  if (!on) return;
+  renderReviewForecast(); renderWeakSongs();
+  const t = today();
+  const records = Object.values(srs);
+  const done = records.filter(e => e.zDate === t);
+  const correct = done.filter(e => e.z === 1).length;
+  const wrong = done.length - correct;
+  const accuracy = done.length ? correct / done.length * 100 : null;
+  const formatPercent = value => Number(value.toFixed(2)).toString() + "%";
+  const fresh = records.filter(e => e.f === t).length;
+  const easy = records.filter(e => e.qDate === t && e.q === "easy").length;
+  const hard = records.filter(e => e.qDate === t && e.q === "hard").length;
+  const guesses = records.filter(e => e.qDate === t && e.q === "guess").length;
+  document.getElementById("todayReviewed").textContent = done.length;
+  document.getElementById("todayCorrect").textContent = correct;
+  document.getElementById("todayAccuracy").textContent = accuracy == null ? "—" : formatPercent(accuracy);
+  document.getElementById("todayNew").textContent = fresh;
+  document.getElementById("todayProgress").style.width = (accuracy == null ? 0 : accuracy) + "%";
+  document.getElementById("todaySummary").textContent = done.length
+    ? `${wrong} missed on first try · Confidence: ${easy} easy, ${hard} hard, ${guesses} lucky guesses.`
+    : "No first attempts yet. Listen, recall the anime, then rate how certain you felt.";
+}
 function renderStats() {
+  renderStudyDashboard();
   const song = getCurrentSong();
   statsLine.textContent = "";
   if (!song || !isTrackable(song) || (guessMode && guessHidden)) return; // shown once revealed
@@ -496,10 +593,12 @@ function renderStats() {
   let text = nextReviewText(song);
   const tries = e ? e.c + e.w : 0;
   if (tries) {
-    const rate = Math.round(10000 * e.c / tries) / 100; // up to 2 decimals
+    const rate = Number((100 * e.c / tries).toFixed(2)); // up to 2 decimals, no trailing zeros
     text = `${e.c}/${tries} (${rate}%), ${text.toLowerCase()}`;
   }
   statsLine.append(text + ", ", seenEl);
+  if (e?.b != null) statsLine.append(` · Stage ${e.b}/${GAPS.length - 1}`);
+  if (e?.q) statsLine.append(` · Last confidence: ${e.q === "easy" ? "easy" : e.q === "hard" ? "hard" : "lucky guess"}`);
   if (e?.r?.length >= 4 && [...e.r].filter(x => x === "1").length / e.r.length < 0.5) statsLine.append(". Troublesome: give it extra work");
   updateLastSeen();
 }
@@ -749,7 +848,7 @@ function rankSimple(arr, q, n, raw) {
     const lit = plainLower(typed);
     let re = null;
     if (TRAILING_PUNCT.test(typed)) {
-      try { re = new RegExp(applyRules(escapeRegExp(norm(typed)), true) + "(?=[^\\w\\s'])"); } catch (e) {}
+      try { re = new RegExp(applyRules(escapeRegExp(norm(typed)), true) + "(?=[^\\w\\s'])"); } catch (e) { }
     }
     tier = e => {
       const t = plainLower(e.text);
@@ -763,7 +862,7 @@ function rankSimple(arr, q, n, raw) {
   if (/\s$/.test(String(raw == null ? "" : raw)) || TRAILING_PUNCT.test(typed)) {
     const base = norm(typed);
     if (base) {
-      try { whole = new RegExp("(?:^|[\\W_])" + applyRules(escapeRegExp(base), true) + "(?=$|[\\W_])"); } catch (e) {}
+      try { whole = new RegExp("(?:^|[\\W_])" + applyRules(escapeRegExp(base), true) + "(?=$|[\\W_])"); } catch (e) { }
     }
   }
   // several words typed: titles where AMQ itself would accept the separators ("Re:Zero" for "re z") go before
@@ -771,7 +870,7 @@ function rankSimple(arr, q, n, raw) {
   let strict = null;
   const typedNorm = norm(typed);
   if (/\s/.test(typedNorm)) {
-    try { strict = new RegExp(applyRules(escapeRegExp(typedNorm), true, true)); } catch (e) {}
+    try { strict = new RegExp(applyRules(escapeRegExp(typedNorm), true, true)); } catch (e) { }
   }
   const keyed = arr.map(e => ({
     e,
@@ -884,20 +983,20 @@ function renderAnswerDropdown() {
   });
   answerDropdown.innerHTML = html;
   answerDropdown.classList.remove("hidden");
-    placeDropdown(answerDropdown);
+  placeDropdown(answerDropdown);
 }
 
-// Suggestion menus open downward. They only open upward when less than about 9 rows fit below
-// and there is more room above; they are never taller than the room they open into (then they scroll).
+// Prefer opening downward. Flip upward only when there is very little usable room below
+// and substantially more room above; constrain the menu to the available space either way.
 function placeDropdown(dd) {
   dd.classList.remove("up");
   dd.style.maxHeight = "";
   const wrap = dd.parentElement.getBoundingClientRect();
-  const below = window.innerHeight - wrap.bottom - 12;
-  const above = wrap.top - 12;
-  const up = below < 260 && above > below;
+  const below = Math.max(0, window.innerHeight - wrap.bottom - 12);
+  const above = Math.max(0, wrap.top - 12);
+  const up = below < 150 && above > below + 80;
   dd.classList.toggle("up", up);
-  dd.style.maxHeight = Math.max(140, Math.min(up ? above : below, 22 * 16)) + "px";
+  dd.style.maxHeight = Math.max(100, Math.min(up ? above : below, 22 * 16)) + "px";
 }
 
 function closeAnswerDropdown() {
@@ -978,6 +1077,7 @@ function pickAutoSuggestion() {
 }
 
 function resetAnswer() {
+  hideConfidence();
   resolvedThisPlay = false;
   playStamped = false;
   clearTimeout(advanceTimer);
@@ -988,6 +1088,96 @@ function resetAnswer() {
   setAnswerFeedback("", "");
 }
 
+function hideConfidence() {
+  clearTimeout(confidenceTimer);
+  confidenceTimer = null;
+  confidenceDeadline = 0;
+  confidenceRemaining = 0;
+  confidencePanel.classList.add("hidden");
+  pendingConfidenceSong = null;
+}
+function startConfidenceTimer() {
+  if (!pendingConfidenceSong || !autoNextToggle.checked || confidenceTimer) return;
+  const media = visibleMedia();
+  if (media.paused && !media.ended) return;
+  const delay = confidenceRemaining > 0 ? confidenceRemaining : revealSeconds() * 1000;
+  confidenceRemaining = delay;
+  confidenceDeadline = Date.now() + delay;
+  const song = pendingConfidenceSong;
+  confidenceTimer = setTimeout(() => {
+    confidenceTimer = null;
+    confidenceDeadline = 0;
+    confidenceRemaining = 0;
+    if (pendingConfidenceSong === song && getCurrentSong() === song) skipConfidence();
+  }, delay);
+}
+function pauseConfidenceTimer() {
+  if (!confidenceTimer) return;
+  confidenceRemaining = Math.max(0, confidenceDeadline - Date.now());
+  clearTimeout(confidenceTimer);
+  confidenceTimer = null;
+  confidenceDeadline = 0;
+}
+// During the revealed-answer phase, keep the current song visible while
+// playback is intentionally paused. Advance as soon as the user resumes.
+function advanceAfterReveal(song) {
+  if (getCurrentSong() !== song) return;
+  const media = visibleMedia();
+  if (media.paused && !media.ended) {
+    advanceTimer = setTimeout(() => advanceAfterReveal(song), 250);
+    return;
+  }
+  advanceTimer = null;
+  goNext(true);
+  if (autoFocusToggle.checked) answerInput.focus();
+}
+
+function skipConfidence() {
+  const song = pendingConfidenceSong;
+  if (!song || getCurrentSong() !== song) return;
+  if (srs[song.amqSongId]?.v) delete srs[song.amqSongId].v;
+  saveSrs();
+  hideConfidence();
+  setAnswerFeedback("✓ Correct — rating skipped; " + nextReviewText(song).toLowerCase(), "ok");
+  if (autoNextToggle.checked) {
+    clearTimeout(advanceTimer);
+    advanceTimer = setTimeout(() => {
+      advanceAfterReveal(song)
+    }, revealSeconds() * 1000);
+  } else answerInput.focus();
+}
+document.getElementById("skipConfidenceBtn").addEventListener("click", skipConfidence);
+function chooseConfidence(level) {
+  const song = pendingConfidenceSong;
+  if (!song || getCurrentSong() !== song) return;
+  const e = srs[song.amqSongId];
+  if (e) {
+    e.q = level;
+    e.qDate = today();
+    if (e.v) {
+      const validatedStep = level === "easy" ? 5 : level === "hard" ? 4 : 3;
+      setStep(song.amqSongId, validatedStep);
+      delete srs[song.amqSongId].v;
+    } else {
+      const multiplier = level === "easy" ? 1.15 : level === "hard" ? 0.75 : 0.45;
+      if (e.d != null) e.d = today() + Math.max(1, Math.round(Math.max(1, e.d - today()) * multiplier));
+    }
+    saveSrs();
+    refreshLearnedUI();
+  }
+  hideConfidence();
+  setAnswerFeedback("✓ Correct — " + nextReviewText(song).toLowerCase(), "ok");
+  if (autoNextToggle.checked) {
+    clearTimeout(advanceTimer);
+    advanceTimer = setTimeout(() => {
+      advanceAfterReveal(song)
+    }, revealSeconds() * 1000);
+  } else answerInput.focus();
+}
+confidencePanel.querySelectorAll("[data-confidence]").forEach(btn => {
+  btn.addEventListener("click", () => chooseConfidence(btn.dataset.confidence));
+});
+
 function submitAnswer() {
   const song = getCurrentSong();
   if (!song) return;
@@ -995,17 +1185,40 @@ function submitAnswer() {
   if (!a) return;
   closeAnswerDropdown();
   if (isCorrectAnswer(song, answerInput.value)) {
+    const wasResolved = resolvedThisPlay;
+    const wasLearned = !!srs[song.amqSongId]?.L; // read before the answer is recorded
+    const hadDate = srs[song.amqSongId]?.d != null;
+    // Confidence is meaningful only on an independent first-try success.
+    // A correct retry after a miss must not be treated as confident recall.
+    const firstAttemptToday = studying() && isTrackable(song)
+      && srs[song.amqSongId]?.t !== today();
     recordResult(song, true);
     applyGuessMode(false); // reveal the song
-    const msg = !isTrackable(song) ? "✓ Correct — not matched to the main database, so no progress is saved"
-      : studying() ? "✓ Correct — " + nextReviewText(song).toLowerCase()
-      : learnedSet.has(song.amqSongId) ? "✓ Correct — learned" : "✓ Correct";
-    setAnswerFeedback(msg, "ok");
-    if (autoNextToggle.checked) {
+    if (studying() && isTrackable(song) && !wasResolved && firstAttemptToday) {
+      pendingConfidenceSong = song;
+      confidencePanel.classList.remove("hidden");
+      setAnswerFeedback("✓ Correct — rate your confidence to finish this review", "ok");
       clearTimeout(advanceTimer);
-      advanceTimer = setTimeout(() => {
-        if (getCurrentSong() === song) { goNext(true); if (autoFocusToggle.checked) answerInput.focus(); }
-      }, revealSeconds() * 1000); // pause so the revealed answer can be seen
+      confidencePanel.querySelector('[data-confidence="easy"]').focus();
+      // The rating window uses the existing reveal duration. If it expires,
+      // keep the default schedule and move on without recording a rating.
+      if (autoNextToggle.checked) {
+        clearTimeout(advanceTimer);
+        confidenceRemaining = revealSeconds() * 1000;
+        startConfidenceTimer();
+      }
+    } else {
+      hideConfidence();
+      const msg = !isTrackable(song) ? "✓ Correct — not matched to the main database, so no progress is saved"
+        : studying() ? (firstAttemptToday ? "✓ Correct — " : "✓ Correct on retry — ") + nextReviewText(song).toLowerCase()
+          : "✓ Correct" + (wasLearned ? "" : " — " + freeMarkText(song, hadDate));
+      setAnswerFeedback(msg, "ok");
+      if (autoNextToggle.checked) {
+        clearTimeout(advanceTimer);
+        advanceTimer = setTimeout(() => {
+          advanceAfterReveal(song)
+        }, revealSeconds() * 1000); // pause so the revealed answer can be seen
+      }
     }
   } else if (autoSkipWrongToggle.checked) {
     recordResult(song, false);
@@ -1013,7 +1226,7 @@ function submitAnswer() {
     setAnswerFeedback("✗ Wrong — moving on", "bad");
     clearTimeout(advanceTimer);
     advanceTimer = setTimeout(() => {
-      if (getCurrentSong() === song) { goNext(true); if (autoFocusToggle.checked) answerInput.focus(); }
+      advanceAfterReveal(song)
     }, revealSeconds() * 1000);
   } else {
     recordResult(song, false);
@@ -1146,7 +1359,7 @@ function renderDropdown() {
   });
   searchDropdown.innerHTML = html;
   searchDropdown.classList.remove("hidden");
-    placeDropdown(searchDropdown);
+  placeDropdown(searchDropdown);
 }
 
 function closeDropdown() {
@@ -1608,8 +1821,8 @@ function removeSong(pos) {
   renderPlaylist(false, true);
   updateRemovedInfo();
   if (wasCurrent) {
-    loadCurrentSong(true);
-    if (wasPlaying || autoplay) playCurrent();
+    loadCurrentSong();
+    if (wasPlaying) playCurrent();
   } else {
     updateSongCounter();
   }
@@ -1627,7 +1840,7 @@ function undoRemove() {
     for (let pos = 0; pos < queueLength(); pos++) {
       if (songAtPosition(pos) === cur) {
         currentIndex = pos;
-        loadCurrentSong(true);
+        loadCurrentSong();
         break;
       }
     }
@@ -1679,7 +1892,7 @@ function jumpTo(pos) {
   if (studying()) return;
   if (pos < 0 || pos >= queueLength()) return;
   currentIndex = pos;
-  loadCurrentSong(false);
+  loadCurrentSong();
   playCurrent();
 }
 
@@ -1687,7 +1900,6 @@ function applyFilters() {
   ignoreMissing = ignoreMissingToggle.checked;
   syncStudyToggles();
   shuffleEnabled = shuffleToggle.checked;
-  autoplay = autoplayToggle.checked;
   loopAudio = loopToggle.checked && !studying();
   randomSampleEnabled = randomSampleToggle.checked;
   guessMode = guessModeToggle.checked;
@@ -1751,7 +1963,11 @@ function applyFilters() {
     return true;
   });
 
-  if (studying()) list = buildSession(list);
+  if (studying()) {
+    sessionReviewedIds = new Set(); sessionStartedAt = Date.now();
+    document.getElementById("sessionFinish").classList.add("hidden");
+    list = buildSession(list);
+  }
   else document.getElementById("sessionInfo").textContent = "";
   filteredSongs = list;
 
@@ -1759,7 +1975,7 @@ function applyFilters() {
   currentIndex = 0;
 
   updateSongCounter();
-  loadCurrentSong(true); // a filter or setting change never starts playback: that waits for Play
+  loadCurrentSong(); // a filter or setting change never starts playback: that waits for Play
 }
 
 function shuffleArray(arr) {
@@ -1814,10 +2030,10 @@ function reloadMedia() {
   setMedia(song);
   const media = visibleMedia();
   if (time) media.addEventListener("loadedmetadata", () => { media.currentTime = time; }, { once: true });
-  if (playing) media.play().catch(() => {});
+  if (playing) media.play().catch(() => { });
 }
 
-function loadCurrentSong(initial = false) {
+function loadCurrentSong() {
   clearSampleTimer();
   resetAnswer();
   const song = getCurrentSong();
@@ -1900,10 +2116,6 @@ function loadCurrentSong(initial = false) {
   } else {
     updatePlaylistHighlight();
   }
-
-  if (!initial && autoplay) {
-    playCurrent();
-  }
 }
 
 function playCurrent() {
@@ -1948,7 +2160,7 @@ function playCurrent() {
     }
   }
 
-  media.play().catch(() => {});
+  media.play().catch(() => { });
 }
 
 function visibleMedia() {
@@ -1961,7 +2173,7 @@ function togglePlayPause() {
   const media = visibleMedia();
   if (media.paused) {
     if (media.currentTime === 0) playCurrent();
-    else media.play().catch(() => {});
+    else media.play().catch(() => { });
   } else {
     media.pause();
   }
@@ -1984,18 +2196,22 @@ function clearSampleTimer() {
 /* --- PAUSE / RESUME CONTROL FOR SAMPLE MODE --- */
 videoPlayer.addEventListener("pause", () => {
   clearSampleTimer();
+  pauseConfidenceTimer();
 });
 audioPlayer.addEventListener("pause", () => {
   clearSampleTimer();
+  pauseConfidenceTimer();
 });
 
 videoPlayer.addEventListener("play", () => {
   stampPlayed();
   restartSampleTimerIfNeeded();
+  startConfidenceTimer();
 });
 audioPlayer.addEventListener("play", () => {
   stampPlayed();
   restartSampleTimerIfNeeded();
+  startConfidenceTimer();
 });
 
 function restartSampleTimerIfNeeded() {
@@ -2028,7 +2244,7 @@ function songFinished() {
   setAnswerFeedback("", ""); // the reveal alone is enough
   clearTimeout(advanceTimer);
   advanceTimer = setTimeout(() => {
-    if (getCurrentSong() === song) { goNext(true); if (autoFocusToggle.checked) answerInput.focus(); }
+    advanceAfterReveal(song)
   }, revealSeconds() * 1000);
 }
 
@@ -2042,14 +2258,20 @@ function goNext(fromEnd = false) {
   currentIndex++;
   if (currentIndex >= playedOrder.length) {
     playlistDirty = true;
-    if (studying()) { applyFilters(); if (autoplay || fromEnd) playCurrent(); return; }
+    if (studying()) {
+      showSessionSummary();
+      const summaryText = document.getElementById("sessionFinishText").textContent;
+      applyFilters();
+      document.getElementById("sessionFinishText").textContent = summaryText;
+      document.getElementById("sessionFinish").classList.remove("hidden");
+      playCurrent();
+      return;
+    }
     if (shuffleEnabled) playedOrder = newShuffleOrder();
     currentIndex = 0;
   }
-  loadCurrentSong(fromEnd);
-  if (autoplay || fromEnd) {
-    playCurrent();
-  }
+  loadCurrentSong();
+  playCurrent();
 }
 
 function goPrev() {
@@ -2065,10 +2287,8 @@ function goPrev() {
     if (currentIndex < 0) currentIndex = playedOrder.length - 1;
   }
 
-  loadCurrentSong(false);
-  if (autoplay) {
-    playCurrent();
-  }
+  loadCurrentSong();
+  playCurrent();
 }
 
 // Notes live in the progress entry, so Export / Import progress carries them.
@@ -2111,7 +2331,7 @@ noteBox.addEventListener("blur", () => {
   const song = getCurrentSong();
   if (!noteHold || !song || song !== noteSong) return;
   advanceTimer = setTimeout(() => {
-    if (getCurrentSong() === song) { goNext(true); if (autoFocusToggle.checked) answerInput.focus(); }
+    advanceAfterReveal(song)
   }, revealSeconds() * 1000);
 });
 
@@ -2160,27 +2380,35 @@ function markLearned() { // "Mark learned"
   if (!song) return;
   if (!isTrackable(song)) { setAnswerFeedback(UNMATCHED_NOTE, "bad"); return; }
   resolvedThisPlay = true;
-  const id = song.amqSongId, isNew = srs[id]?.d == null;
-  if (!(srs[id]?.b >= 3)) { // keeps a later date
-    setStep(id, 3);
-    srs[id].d = today() + 7 + Math.floor(Math.random() * 50); // first review in 1 to 8 weeks, so bulk marking doesn't pile up
-  }
-  if (isNew) srs[id].f = 0; // doesn't use up today's new songs
+  const id = song.amqSongId;
+  const wasLearned = !!srs[id]?.L, hadDate = srs[id]?.d != null;
+  startFromFreeMode(id);
   setMark(song, 1);
+  if (srs[id].t == null) srs[id].p = 1; // manual learned marks are provisional until validated in Study today
+  if (wasLearned) return; // the check mark already shows it
+  const text = freeMarkText(song, hadDate);
+  setAnswerFeedback("✓ " + text[0].toUpperCase() + text.slice(1), "ok");
 }
 
-function unmarkLearned() { // "Unmark"
+function unmarkLearned() { // "Unmark": reset provisional/free-only progress; otherwise change status only
   const song = getCurrentSong();
   if (!song || !isTrackable(song)) return;
-  resolvedThisPlay = true;
-  const e = srs[song.amqSongId];
-  if (e && !e.t && !(e.c + e.w)) { // never answered in Study today: forget it, so it counts as new again
-    delete srs[song.amqSongId];
-    if (e.note) setNote(song, e.note);
-    saveSrs(); refreshLearnedUI();
-    return;
+  resolvedThisPlay = false; // a correct answer afterwards marks it again
+  const id = song.amqSongId;
+  const entry = srs[id] || { b: 0, c: 0, w: 0, L: 0 };
+  if (entry.t == null) {
+    // Never reviewed in Study today: any schedule came from free practice
+    // or manual marking, so return it to New. Keep the user's note.
+    srs[id] = { b: 0, c: 0, w: 0, L: 0 };
+    if (entry.note) srs[id].note = entry.note;
+  } else {
+    // It has genuine Study today history: only remove the learned flag.
+    entry.L = 0;
+    delete entry.p;
+    srs[id] = entry;
   }
-  setMark(song, 0);
+  saveSrs();
+  refreshLearnedUI();
 }
 
 function resetLearned() {
@@ -2406,24 +2634,20 @@ guessModeToggle.addEventListener("change", () => {
   renderPlaylist(false, true);
 });
 
-// Shuffle keeps Autoplay: the reordered queue starts playing right away when it is on
+// Reshuffling keeps playing, or stays stopped
 shuffleToggle.addEventListener("change", () => {
+  const media = visibleMedia(), wasPlaying = !media.paused && !media.ended;
   saveSettings();
   playlistDirty = true;
   applyFilters();
-  if (autoplay) playCurrent();
+  if (wasPlaying) playCurrent();
 });
 
 newOrderSelect.addEventListener("change", () => {
-  try { localStorage.setItem("amqNewOrder", newOrderSelect.value); } catch (e) {}
+  try { localStorage.setItem("amqNewOrder", newOrderSelect.value); } catch (e) { }
   playlistDirty = true; applyFilters();
 });
 newPerDayInput.addEventListener("change", () => { saveSettings(); playlistDirty = true; applyFilters(); });
-// Autoplay only changes what happens from the next song on: flipping it never starts or restarts one
-autoplayToggle.addEventListener("change", () => {
-  autoplay = autoplayToggle.checked;
-  saveSettings();
-});
 [autoNextToggle, autoSkipWrongToggle, autoPickToggle, autoFocusToggle].forEach(el => el.addEventListener("change", saveSettings));
 revealInput.addEventListener("change", () => { revealInput.value = revealSeconds(); saveSettings(); });
 hideTabToggle.addEventListener("change", () => { saveSettings(); updateTabTitle(); });
@@ -2529,7 +2753,7 @@ mediaWrapper.addEventListener("click", (e) => {
   if (e.clientY > r.bottom - 56) return;
   const wasPlaying = !videoPlayer.paused;
   toggleGuess();
-  setTimeout(() => { if (wasPlaying && videoPlayer.paused) videoPlayer.play().catch(() => {}); }, 50);
+  setTimeout(() => { if (wasPlaying && videoPlayer.paused) videoPlayer.play().catch(() => { }); }, 50);
 });
 guessBtn.addEventListener("click", () => toggleGuess());
 undoRemoveBtn.addEventListener("click", () => undoRemove());
@@ -2709,11 +2933,11 @@ document.addEventListener("keydown", (e) => {
   const t = e.target;
   // don't hijack keys while typing in a field
   if (t && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" ||
-      (t.tagName === "INPUT" && ["text", "number", "search"].includes(t.type)))) {
+    (t.tagName === "INPUT" && ["text", "number", "search"].includes(t.type)))) {
     return;
   }
   if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
-      !(t && t.matches && t.matches("input, select, textarea, a"))) {
+    !(t && t.matches && t.matches("input, select, textarea, a, button"))) {
     e.preventDefault();
     answerInput.focus();
     return;
@@ -2721,6 +2945,25 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.shiftKey) {
     e.preventDefault();
     skipSong();
+    return;
+  }
+  if (pendingConfidenceSong && ["1", "2", "3", "4"].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === "4") skipConfidence();
+    else chooseConfidence(({ "1": "easy", "2": "hard", "3": "guess" })[e.key]);
+    return;
+  }
+  if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); answerInput.focus(); return;
+  }
+  if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); searchInput.focus(); return;
+  }
+  if (e.code === "Space" && t && t.matches && t.matches("button, summary, [role=button]")) return;
+  if (e.key === "?") {
+    e.preventDefault();
+    const panel = document.querySelector("details.shortcuts");
+    if (panel) { panel.open = !panel.open; if (panel.open) panel.querySelector("summary").focus(); }
     return;
   }
   if (e.code === "Space") {
@@ -2742,7 +2985,7 @@ document.addEventListener("keydown", (e) => {
 // Colour the Learned / To learn badge from its text, whichever code path changed it
 new MutationObserver(() => {
   const t = learnedBadge.textContent;
-  learnedBadge.dataset.state = t === "Learned" ? "learned" : t === "To learn" ? "to-learn" : "unmatched";
+  learnedBadge.dataset.state = t === "Learned" ? "learned" : t === "Learning" ? "learning" : t === "New" ? "to-learn" : "unmatched";
 }).observe(learnedBadge, { childList: true, characterData: true, subtree: true });
 
 // The shortcuts popover closes when you click elsewhere
@@ -2758,7 +3001,7 @@ function applyVideoSize() {
 videoSizeSelect.addEventListener("change", () => { applyVideoSize(); saveSettings(); });
 
 // Text size and row height of the answer suggestions, for smaller screens (or for reading them more easily)
-const SUGGESTION_SIZES = { s: ["0.86rem", "0.26rem"], m: ["1.02rem", "0.5rem"], l: ["1.2rem", "0.62rem"] };
+const SUGGESTION_SIZES = { s: ["0.86rem", "0.26rem"], m: ["1.02rem", "0.34rem"], l: ["1.2rem", "0.62rem"] };
 function applySuggestionSize() {
   const [font, pad] = SUGGESTION_SIZES[suggestionSizeSelect.value] || SUGGESTION_SIZES.m;
   document.body.style.setProperty("--dd-font", font);
@@ -2841,8 +3084,8 @@ syncStudyToggles();
 applyVideoSize();
 applySuggestionSize();
 loadSrs();
-try { newPerDayInput.value = localStorage.getItem("amqNewPerDay") || 20; } catch (e) {}
-try { newOrderSelect.value = localStorage.getItem("amqNewOrder") || "easy"; } catch (e) {}
+try { newPerDayInput.value = localStorage.getItem("amqNewPerDay") || 20; } catch (e) { }
+try { newOrderSelect.value = localStorage.getItem("amqNewOrder") || "easy"; } catch (e) { }
 loadVolumeState();
 renderCategoryBox();
 renderAnimeTypeBox();
@@ -2851,3 +3094,4 @@ rebuildFacets();
 applyFilters();
 // database first, so exported results can be matched when the playlists load
 setupFolder("db", loadDbFiles).then(() => setupFolder("songs", loadSongFiles));
+
