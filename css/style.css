@@ -277,11 +277,6 @@ main {
   .dd-group {
     padding: 0.35rem 0.8rem 0.15rem;
   }
-
-  .dd-item {
-    padding: 0.38rem 0.8rem;
-    /* Keep the selected suggestion font size unchanged for readability. */
-  }
 }
 
 @media (max-height: 820px) and (max-width: 900px) {
@@ -1190,8 +1185,8 @@ audio {
   display: flex;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: var(--dd-pad, 0.5rem) 0.9rem;
-  font-size: var(--dd-font, 1.02rem);
+  padding: 0.34rem 0.9rem;
+  font-size: 1.02rem;
   cursor: pointer;
   border-left: 3px solid transparent;
 }

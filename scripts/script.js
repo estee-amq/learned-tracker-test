@@ -52,9 +52,8 @@ let sessionStartedAt = Date.now();
 const fileInput = document.getElementById("fileInput");
 const serverSelect = document.getElementById("serverSelect");
 const qualitySelect = document.getElementById("qualitySelect");
-const titlePref = document.getElementById("titlePref");
 const videoSizeSelect = document.getElementById("videoSizeSelect");
-const suggestionSizeSelect = document.getElementById("suggestionSizeSelect");
+const titlePref = document.getElementById("titlePref");
 const loopToggle = document.getElementById("loopToggle");
 const randomSampleToggle = document.getElementById("randomSampleToggle");
 const sampleDurationInput = document.getElementById("sampleDuration");
@@ -173,9 +172,8 @@ function saveSettings() {
   const settings = {
     server: serverSelect.value,
     quality: qualitySelect.value,
-    titlePref: titlePref.value,
     videoSize: videoSizeSelect.value,
-    suggestionSize: suggestionSizeSelect.value,
+    titlePref: titlePref.value,
     loopAudio: loopToggle.checked,
     randomSample: randomSampleToggle.checked,
     sampleDuration: Number(sampleDurationInput.value) || 20,
@@ -217,11 +215,9 @@ function loadSettings() {
     const s = JSON.parse(raw);
     if (s.server) serverSelect.value = s.server;
     if (s.quality) qualitySelect.value = s.quality;
-    if (s.titlePref) titlePref.value = s.titlePref;
     if (s.videoSize) videoSizeSelect.value = s.videoSize;
     if (!videoSizeSelect.value) videoSizeSelect.value = "40vh";
-    if (s.suggestionSize) suggestionSizeSelect.value = s.suggestionSize;
-    if (!suggestionSizeSelect.value) suggestionSizeSelect.value = "m";
+    if (s.titlePref) titlePref.value = s.titlePref;
     loopToggle.checked = !!s.loopAudio;
     randomSampleToggle.checked = !!s.randomSample;
     if (typeof s.sampleDuration === "number") sampleDurationInput.value = s.sampleDuration;
@@ -2929,6 +2925,10 @@ document.addEventListener("click", (e) => {
   if (!answerWrap.contains(e.target)) closeAnswerDropdown();
 });
 
+// Esc leaves whatever field or control has focus, so shortcuts work again
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.activeElement !== document.body) document.activeElement?.blur();
+});
 document.addEventListener("keydown", (e) => {
   const t = e.target;
   // don't hijack keys while typing in a field
@@ -2990,22 +2990,6 @@ document.addEventListener("click", (e) => {
   const d = document.querySelector("details.shortcuts");
   if (d && d.open && !d.contains(e.target)) d.open = false;
 });
-
-// Video height as a share of the screen height; the song info card takes the remaining width
-function applyVideoSize() {
-  document.body.style.setProperty("--video-h", videoSizeSelect.value || "40vh");
-}
-videoSizeSelect.addEventListener("change", () => { applyVideoSize(); saveSettings(); });
-
-// Text size and row height of the answer suggestions, for smaller screens (or for reading them more easily)
-const SUGGESTION_SIZES = { s: ["0.86rem", "0.26rem"], m: ["1.02rem", "0.34rem"], l: ["1.2rem", "0.62rem"] };
-function applySuggestionSize() {
-  const [font, pad] = SUGGESTION_SIZES[suggestionSizeSelect.value] || SUGGESTION_SIZES.m;
-  document.body.style.setProperty("--dd-font", font);
-  document.body.style.setProperty("--dd-pad", pad);
-  if (!answerDropdown.classList.contains("hidden")) placeDropdown(answerDropdown);
-}
-suggestionSizeSelect.addEventListener("change", () => { applySuggestionSize(); saveSettings(); });
 
 // --- REMEMBERED FOLDERS (Chrome / Edge) ---
 // Only the folder handle is stored (IndexedDB); the files are read fresh on every load
@@ -3076,10 +3060,14 @@ async function setupFolder(key, load) {
 
 // --- INIT ---
 setSeasonRange();
+// Video height as a share of the screen height; the song info card takes the remaining width
+function applyVideoSize() {
+  document.body.style.setProperty("--video-h", videoSizeSelect.value || "40vh");
+}
+videoSizeSelect.addEventListener("change", () => { applyVideoSize(); saveSettings(); });
 loadSettings();
-syncStudyToggles();
 applyVideoSize();
-applySuggestionSize();
+syncStudyToggles();
 loadSrs();
 try { newPerDayInput.value = localStorage.getItem("amqNewPerDay") || 20; } catch (e) { }
 try { newOrderSelect.value = localStorage.getItem("amqNewOrder") || "easy"; } catch (e) { }
