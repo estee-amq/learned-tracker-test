@@ -2936,8 +2936,8 @@ document.addEventListener("keydown", (e) => {
     (t.tagName === "INPUT" && ["text", "number", "search"].includes(t.type)))) {
     return;
   }
-  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
-    !(t && t.matches && t.matches("input, select, textarea, a, button"))) {
+  // Tab jumps to the answer box (Shift+Tab still moves between controls)
+  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && answerInput.offsetParent) {
     e.preventDefault();
     answerInput.focus();
     return;
@@ -2952,9 +2952,6 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "4") skipConfidence();
     else chooseConfidence(({ "1": "easy", "2": "hard", "3": "guess" })[e.key]);
     return;
-  }
-  if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    e.preventDefault(); answerInput.focus(); return;
   }
   if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault(); searchInput.focus(); return;
