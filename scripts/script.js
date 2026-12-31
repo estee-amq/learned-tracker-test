@@ -277,8 +277,6 @@ function loadVolumeState() {
   } catch (e) { }
 }
 
-
-
 // Only the first result of a song play counts: a wrong try then a right one stays a miss
 // Songs from an AMQ results export only have a stand-in id ("ann:…"). They can be learned (and have stats) once the
 // main database, or a regular song file, tells which amqSongId they are.
@@ -289,12 +287,23 @@ function isTrackable(song) {
 }
 const UNMATCHED_NOTE = "This song is not matched to the main database yet, so it cannot be learned. Load the main database.";
 
+// h = learned mark hidden by the user, n = lost in Study today, p = provisional, s = one miss
 function badgeText(song) {
   if (!isTrackable(song)) return "Not matched";
-  if (learnedSet.has(song.amqSongId)) return "Learned";
   const e = srs[song.amqSongId];
+  if (e?.L && !e.h) return e.p ? "Learned · provisional" : e.s ? "Learned · at risk" : "Learned";
+  if (e?.n) return "Needs relearning";
   return e && (e.d != null || (e.c + e.w) > 0) ? "Learning" : "New";
 }
+const BADGE_TIPS = {
+  "Not matched": UNMATCHED_NOTE,
+  "New": "Not studied or marked yet",
+  "Learning": "Not marked as learned",
+  "Needs relearning": "Lost its learned status. Pass a due review to get it back",
+  "Learned · provisional": "Not confirmed by a later review yet. One miss removes it",
+  "Learned · at risk": "Missed once. Another miss removes learned status",
+  "Learned": "Confirmed"
+};
 
 // annSongId -> amqSongId, from the main database and from any regular song file that has both ids
 function buildAnnMap() {
@@ -321,7 +330,7 @@ function resolveExportIds() {
 }
 
 // --- SPACED REVIEW ---
-// step 0 = missed (due now), 1..8 = come back after that many days; learned from step 3
+// step 0 = missed (due now), 1..8 = come back after GAPS[step] days; passing a due review from step 3 = learned
 const LS_KEY_SRS = "amqPlayerSrs";
 const GAPS = [0, 1, 3, 7, 16, 35, 90, 180, 365];
 const NOTE_MAX = 100; // notes are quick memos
@@ -354,7 +363,7 @@ function syncStudyToggles() {
     freeHideTab = null;
   }
 }
-function syncLearned() { learnedSet = new Set(Object.keys(srs).filter(k => srs[k].L).map(k => isNaN(k) ? k : Number(k))); }
+function syncLearned() { learnedSet = new Set(Object.keys(srs).filter(k => srs[k].L && !srs[k].h).map(k => isNaN(k) ? k : Number(k))); }
 function saveSrs() { try { localStorage.setItem(LS_KEY_SRS, JSON.stringify(srs)); } catch (e) { } syncLearned(); }
 // Days until the next review: the step's gap, shorter or longer depending on the guess rate
 // r = the last answers, oldest first ("1" right, "0" wrong), so early mistakes stop counting against a song
@@ -408,23 +417,25 @@ function startFromFreeMode(id) {
   srs[id].d = today() + 7 + Math.floor(Math.random() * 50);
   srs[id].f = 0; // doesn't use up today's new songs
 }
+function markProvisional(id) {
+  startFromFreeMode(id);
+  srs[id].L = 1;
+  srs[id].p = 1; // until confirmed in Study today
+  saveSrs();
+  refreshLearnedUI();
+}
 function freeMarkText(song, hadDate) {
   const days = srs[song.amqSongId].d - today();
   return "marked as learned" + (hadDate ? "" : ` · first review in ${days} days`);
 }
+// Studied songs: free modes can only show the latest study status again
+function showStudyStatus(id) { delete srs[id].h; saveSrs(); refreshLearnedUI(); }
 function recordFreeCorrect(song) {
   if (!song || resolvedThisPlay || !isTrackable(song)) return; // counts even after a wrong answer or a reveal
   resolvedThisPlay = true;
   const id = song.amqSongId;
-  startFromFreeMode(id);
-  // Free practice does not touch daily stats, first-attempt accuracy, confidence, or attempt history.
-  srs[id].L = 1;
-  // A schedule created only through free practice is provisional until the
-  // song has at least one Study today review.
-  if (srs[id].t == null) srs[id].p = 1;
-  else delete srs[id].p;
-  saveSrs();
-  refreshLearnedUI();
+  if (srs[id]?.t != null) return showStudyStatus(id);
+  markProvisional(id); // no stats or attempt history outside Study today
 }
 
 function recordResult(song, ok) {
@@ -436,6 +447,8 @@ function recordResult(song, ok) {
   if (!guessMode) return;
   resolvedThisPlay = true;
   const id = song.amqSongId;
+  delete srs[id]?.h; // a real review takes over from a hidden mark
+  const hadLearned = !!srs[id]?.L;
   sessionReviewedIds.add(id);
   const e = srs[id]?.d != null ? srs[id] : undefined; // a mark alone is not a schedule
   const last = playStamped ? prevHeard : heard[id];
@@ -451,8 +464,9 @@ function recordResult(song, ok) {
   if (!ok) {
     const slip = !!srs[id]?.L && !srs[id].s && !srs[id].p; // first miss on a learned song: it stays learned for now (not a provisional one)
     setStep(id, 0);
-    if (slip) srs[id].s = 1;
-    else { srs[id].L = 0; delete srs[id].s; }
+    // s = day of the strike: more misses that same day don't add another one
+    if (slip) srs[id].s = today();
+    else if (srs[id].s !== today()) { srs[id].L = 0; delete srs[id].s; }
     delete srs[id].p;
     if (first) srs[id].w++;
     srs[id].r = r;
@@ -465,6 +479,7 @@ function recordResult(song, ok) {
     const provisional = !!e?.p && e?.t == null;
     const retry = !!e?.s && e.b === 0; // right after a slip: check again in 3 days
     if (e?.s && e.b > 0 && e.d <= today()) delete e.s; // passed that check: slip forgiven
+    const passedDue = !!e && e.b >= 3 && e.d <= today();
     const rescheduled = !retry && (!e || e.d <= today() || provisional);
     if (provisional) {
       // Validate a free-mode/manual learned mark on its first official success.
@@ -487,8 +502,11 @@ function recordResult(song, ok) {
     if (!e && srs[id].c + srs[id].w === 1 && (last == null || weekGap)) { srs[id].L = 1; srs[id].p = 1; }
     else if (e?.d <= today() || weekGap) delete srs[id].p; // confirmed
     if (rescheduled) srs[id].d = today() + gapFor(srs[id].b, r); // count this answer too
-    if (weekGap) srs[id].L = 1;
+    // back to learned: a week without hearing it, or a passed due review from stage 3 up
+    if (weekGap || passedDue) srs[id].L = 1;
   }
+  if (srs[id].L) delete srs[id].n;
+  else if (hadLearned) srs[id].n = 1;
   srs[song.amqSongId].t = today(); // studied today, for the export
   saveSrs();
   refreshLearnedUI();
@@ -619,13 +637,6 @@ function buildSession(list) {
   return due.concat(fresh);
 }
 
-
-
-
-
-
-
-
 function newShuffleOrder() {
   const a = filteredSongs.map((_, i) => i);
   shuffleArray(a);
@@ -655,8 +666,6 @@ function timeAgo(ts) {
   if (day < 730) return "last year";
   return plural(Math.floor(day / 365), "year");
 }
-
-
 
 function buildMediaUrl(song) {
   const server = serverSelect.value;
@@ -1184,6 +1193,7 @@ function submitAnswer() {
     const wasResolved = resolvedThisPlay;
     const wasLearned = !!srs[song.amqSongId]?.L; // read before the answer is recorded
     const hadDate = srs[song.amqSongId]?.d != null;
+    const studied = srs[song.amqSongId]?.t != null;
     // Confidence is meaningful only on an independent first-try success.
     // A correct retry after a miss must not be treated as confident recall.
     const firstAttemptToday = studying() && isTrackable(song)
@@ -1207,7 +1217,7 @@ function submitAnswer() {
       hideConfidence();
       const msg = !isTrackable(song) ? "✓ Correct — not matched to the main database, so no progress is saved"
         : studying() ? (firstAttemptToday ? "✓ Correct — " : "✓ Correct on retry — ") + nextReviewText(song).toLowerCase()
-          : "✓ Correct" + (wasLearned ? "" : " — " + freeMarkText(song, hadDate));
+          : "✓ Correct" + (studied || wasLearned ? "" : " — " + freeMarkText(song, hadDate));
       setAnswerFeedback(msg, "ok");
       if (autoNextToggle.checked) {
         clearTimeout(advanceTimer);
@@ -2096,9 +2106,7 @@ function loadCurrentSong() {
 
   setTabTitle(song);
 
-  const isLearned = learnedSet.has(song.amqSongId);
   learnedBadge.textContent = badgeText(song);
-  learnedBadge.title = isTrackable(song) ? "" : UNMATCHED_NOTE;
   renderStats();
   updatePlayBtn();
 
@@ -2274,14 +2282,8 @@ function goPrev() {
   if (studying()) return;
   clearSampleTimer();
   if (!filteredSongs.length) return;
-
-  if (shuffleEnabled) {
-    currentIndex--;
-    if (currentIndex < 0) currentIndex = playedOrder.length - 1;
-  } else {
-    currentIndex--;
-    if (currentIndex < 0) currentIndex = playedOrder.length - 1;
-  }
+  currentIndex--;
+  if (currentIndex < 0) currentIndex = playedOrder.length - 1;
 
   loadCurrentSong();
   playCurrent();
@@ -2360,49 +2362,37 @@ function refreshActiveRowTag() {
   if (song && cur) cur.innerHTML = rowInner(currentIndex, song, isMasked(currentIndex));
 }
 
-// The learned mark. L also schedules the song (see markLearned); K removes the mark, and the schedule too if the song was never studied.
-// A song with no date (d) has not been studied yet, so Study today still treats it as new.
-function setMark(song, L) {
-  const id = song.amqSongId;
-  srs[id] = srs[id] || { b: 0, c: 0, w: 0 };
-  srs[id].L = L;
-  delete srs[id].s;
-  delete srs[id].p; // a mark set by hand is not provisional
-  saveSrs(); refreshLearnedUI();
-}
-
+// The learned mark. Never studied: L marks it provisional, K returns it to New.
+// Studied: K only hides the learned status, L shows the latest study status again.
 function markLearned() { // "Mark learned"
   const song = getCurrentSong();
   if (!song) return;
   if (!isTrackable(song)) { setAnswerFeedback(UNMATCHED_NOTE, "bad"); return; }
   resolvedThisPlay = true;
   const id = song.amqSongId;
+  if (srs[id]?.t != null) {
+    showStudyStatus(id);
+    setAnswerFeedback("", "");
+    return;
+  }
   const wasLearned = !!srs[id]?.L, hadDate = srs[id]?.d != null;
-  startFromFreeMode(id);
-  setMark(song, 1);
-  if (srs[id].t == null) srs[id].p = 1; // manual learned marks are provisional until validated in Study today
-  if (wasLearned) return; // the check mark already shows it
+  markProvisional(id);
+  if (wasLearned) return;
   const text = freeMarkText(song, hadDate);
   setAnswerFeedback("✓ " + text[0].toUpperCase() + text.slice(1), "ok");
 }
 
-function unmarkLearned() { // "Unmark": reset provisional/free-only progress; otherwise change status only
+function unmarkLearned() { // "Unmark"
   const song = getCurrentSong();
   if (!song || !isTrackable(song)) return;
   resolvedThisPlay = false; // a correct answer afterwards marks it again
   const id = song.amqSongId;
   const entry = srs[id] || { b: 0, c: 0, w: 0, L: 0 };
   if (entry.t == null) {
-    // Never reviewed in Study today: any schedule came from free practice
-    // or manual marking, so return it to New. Keep the user's note.
+    // Never reviewed in Study today: back to New, keeping the note
     srs[id] = { b: 0, c: 0, w: 0, L: 0 };
     if (entry.note) srs[id].note = entry.note;
-  } else {
-    // It has genuine Study today history: only remove the learned flag.
-    entry.L = 0;
-    delete entry.p;
-    srs[id] = entry;
-  }
+  } else if (entry.L) entry.h = 1;
   saveSrs();
   refreshLearnedUI();
 }
@@ -2982,7 +2972,8 @@ document.addEventListener("keydown", (e) => {
 // Colour the Learned / To learn badge from its text, whichever code path changed it
 new MutationObserver(() => {
   const t = learnedBadge.textContent;
-  learnedBadge.dataset.state = t === "Learned" ? "learned" : t === "Learning" ? "learning" : t === "New" ? "to-learn" : "unmatched";
+  learnedBadge.title = BADGE_TIPS[t] || "";
+  learnedBadge.dataset.state = t.startsWith("Learned") ? "learned" : t === "Learning" || t === "Needs relearning" ? "learning" : t === "New" ? "to-learn" : "unmatched";
 }).observe(learnedBadge, { childList: true, characterData: true, subtree: true });
 
 // The shortcuts popover closes when you click elsewhere
