@@ -381,12 +381,6 @@ function setStep(id, b) {
   const old = srs[id] || { f: today(), L: 0, c: 0, w: 0 };
   srs[id] = { ...old, f: old.f ?? today(), b, d: today() + gapFor(b, old.r) };
 }
-// Last day each song was heard, so "learned" can require a week without it
-const LS_KEY_HEARD = "amqPlayerHeard";
-let heard = {}, prevHeard;
-try {
-  heard = JSON.parse(localStorage.getItem(LS_KEY_HEARD)) || {};
-} catch (e) { }
 // Exact time each song was last played, for the "last seen" text
 const LS_KEY_SEEN = "amqPlayerSeenAt";
 let seenAt = {}, prevSeen, stampedId;
@@ -395,13 +389,10 @@ function stampPlayed() {
   const song = getCurrentSong();
   if (playStamped || !song) return;
   playStamped = true;
-  prevHeard = heard[song.amqSongId];
-  heard[song.amqSongId] = today();
   stampedId = song.amqSongId;
   prevSeen = seenAt[stampedId];
   seenAt[stampedId] = Date.now();
   try {
-    localStorage.setItem(LS_KEY_HEARD, JSON.stringify(heard));
     localStorage.setItem(LS_KEY_SEEN, JSON.stringify(seenAt));
   } catch (e) { }
 }
@@ -451,12 +442,12 @@ function recordResult(song, ok) {
   const hadLearned = !!srs[id]?.L;
   sessionReviewedIds.add(id);
   const e = srs[id]?.d != null ? srs[id] : undefined; // a mark alone is not a schedule
-  const last = playStamped ? prevHeard : heard[id];
+  const last = srs[id]?.t; // day of the last Study today answer
   // Only the first answer of the day counts in the guess rate: replays after a miss just drive the schedule
   srs[id] = srs[id] || { f: today(), L: 0, c: 0, w: 0 };
   const first = srs[id]?.t !== today();
   const weekGap = last != null && today() - last >= 7;
-  if (first) { srs[id].z = ok ? 1 : 0; srs[id].zDate = today(); }
+  if (first) { srs[id].z = ok ? 1 : 0; }
   const prevR = srs[id]?.r || "";
   const r = first ? (prevR + (ok ? "1" : "0")).slice(-RECENT) : prevR;
   // x = the highest step reached before a miss, so relearning doesn't start over from the bottom
@@ -498,11 +489,11 @@ function recordResult(song, ok) {
     }
     if (first) srs[id].c++;
     srs[id].r = r;
-    // Right on the very first answer, and not heard in the past week: learned, but provisional until the next review
+    // Right on the very first answer, and no Study today answer in the past week: learned, but provisional until the next review
     if (!e && srs[id].c + srs[id].w === 1 && (last == null || weekGap)) { srs[id].L = 1; srs[id].p = 1; }
     else if (e?.d <= today() || weekGap) delete srs[id].p; // confirmed
     if (rescheduled) srs[id].d = today() + gapFor(srs[id].b, r); // count this answer too
-    // back to learned: a week without hearing it, or a passed due review from stage 3 up
+    // back to learned: a week without a Study today answer, or a passed due review from stage 3 up
     if (weekGap || passedDue) srs[id].L = 1;
   }
   if (srs[id].L) delete srs[id].n;
@@ -555,7 +546,7 @@ function renderWeakSongs() {
 }
 function showSessionSummary() {
   if (!studying() || !sessionReviewedIds.size) return;
-  const ids = [...sessionReviewedIds], attempts = ids.filter(id => srs[id]?.zDate === today()), correct = attempts.filter(id => srs[id]?.z === 1).length;
+  const ids = [...sessionReviewedIds], attempts = ids.filter(id => srs[id]?.t === today()), correct = attempts.filter(id => srs[id]?.z === 1).length;
   const accuracy = attempts.length ? `${Number((correct / attempts.length * 100).toFixed(2))}%` : "—";
   const needsWork = ids.filter(id => { const r = srs[id]?.r || ""; return r.length >= 4 && [...r].filter(x => x === "1").length / r.length < .65; }).length;
   const elapsed = Math.max(1, Math.round((Date.now() - sessionStartedAt) / 60000));
@@ -571,7 +562,7 @@ function renderStudyDashboard() {
   renderReviewForecast(); renderWeakSongs();
   const t = today();
   const records = Object.values(srs);
-  const done = records.filter(e => e.zDate === t);
+  const done = records.filter(e => e.t === t);
   const correct = done.filter(e => e.z === 1).length;
   const wrong = done.length - correct;
   const accuracy = done.length ? correct / done.length * 100 : null;
